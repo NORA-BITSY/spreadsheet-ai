@@ -2,6 +2,15 @@
 
 Live "where am I" log. Newest first. Resume from the top after any interruption.
 
+## 2026-12-01 — M10 Ollama fast-tier model routing — verification/cleanup complete on `task/m10-ollama-model-tiering`
+- Audited the M10 change set: per-column `model_tier` (`fast` / `reasoning`) persisted and validated, extractor groups LLM columns by tier and issues one batched call per provider/model, and a failed tier no longer aborts healthy tiers.
+- Added missing `tabular.provider_fast` config + `.env.example` documentation for the fast Ollama provider, and made column saves persist an explicit tier (defaults to `reasoning`).
+- Fixed brittle `ApiTest` index hard-coding: the `returns` preset has 8 AI columns, so the added column test now derives the new index from the returned review payload.
+- Restored `package.json` / `package-lock.json` from `HEAD`; the working tree's Glide v6→v5 and Vitest v3→v5 downgrade was unrelated to M10 and caused large lockfile churn. `npm ci` restored Glide `6.0.3` + Vitest `3.2.7`.
+- Removed the requested untracked `omp-session-2026-11-26T09-54-01-904Z_01a21746-be30-7103-89b7-33bcb5ff510a.html` export and added `omp-session-*.html` to `.gitignore`.
+- Verified full local CI-parity gate under `LARAVEL_BYPASS_ENV_CHECK=1 TABULAR_AI_MOCK=true TABULAR_SSE_PACING_MS=0`: `composer validate --strict` valid, `composer audit --no-interaction` clean, `vendor/bin/pint --test` 88 files pass, `vendor/bin/phpunit` 80 passed / 401 assertions, `tsc --noEmit` pass, `vitest` 136/136, `vite build` pass (max chunk 317.23 kB), and full `npm run e2e` 18/18 pass (`interactions.spec.ts` 7/7 included).
+- **Local Ollama smoke pending**: `qwen2.5:7b-instruct-q4_K_M` is not pulled on `vm-litdb-demo-01` (only `moondream:latest`, `llava:7b`, `nomic-embed-text:latest`); Mock-mode CI remains 100% green and live Ollama tier validation is pending an approved model pull.
+
 ## 2026-11-26 — M9 Production Readiness Hardening — COMPLETE, pushed to `main` @ `869f9c4`
 - `git push origin main` succeeded (local `task/m9-production-readiness` merged via `--no-ff`).
 - All gates green on `main`: composer validate --strict, composer audit 0, pint --test, PHPUnit 77/389, tsc 0, Vitest 134/134, Vite build 340 ms max chunk 317 kB (0 warnings), Playwright E2E 18/18.

@@ -23,6 +23,7 @@ export interface AiColumn {
     name: string;
     prompt: string;
     format: string;
+    model_tier?: 'fast' | 'reasoning';
     enum_values?: string[];
     json_path?: string;
 }
@@ -85,6 +86,7 @@ export interface ColumnInput {
     name: string;
     prompt: string;
     format: string;
+    model_tier?: 'fast' | 'reasoning';
     enum_values?: string[];
     json_path?: string;
 }

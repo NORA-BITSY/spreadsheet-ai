@@ -40,16 +40,23 @@ describe('autoGeneratePrompt', () => {
 describe('buildColumnPayload', () => {
     it('builds a new-column payload (text)', () => {
         expect(
-            buildColumnPayload({ name: ' Risk ', format: 'text', prompt: ' do it ', enumValues: '' }),
-        ).toEqual({ name: 'Risk', format: 'text', prompt: 'do it' });
+            buildColumnPayload({ name: ' Risk ', format: 'text', prompt: ' do it ', enumValues: '', modelTier: 'reasoning' }),
+        ).toEqual({ name: 'Risk', format: 'text', prompt: 'do it', model_tier: 'reasoning' });
     });
     it('includes enum_values only for enum format', () => {
-        const p = buildColumnPayload({ name: 'Sev', format: 'enum', prompt: 'p', enumValues: 'Low, High ,  ' });
+        const p = buildColumnPayload({ name: 'Sev', format: 'enum', prompt: 'p', enumValues: 'Low, High ,  ', modelTier: 'fast' });
         expect(p.enum_values).toEqual(['Low', 'High']);
     });
     it('maps prompt → json_path for json_path format', () => {
-        const p = buildColumnPayload({ name: 'JP', format: 'json_path', prompt: '$.a.b', enumValues: '' });
+        const p = buildColumnPayload({ name: 'JP', format: 'json_path', prompt: '$.a.b', enumValues: '', modelTier: 'reasoning' });
         expect(p.json_path).toBe('$.a.b');
+    });
+
+    it('includes the selected model tier in the payload', () => {
+        const payload = buildColumnPayload({
+            name: 'Summary', format: 'text', prompt: 'Summarize', enumValues: '', modelTier: 'fast',
+        });
+        expect(payload.model_tier).toBe('fast');
     });
 });
 
@@ -91,7 +98,7 @@ describe('ColumnEditor interactions', () => {
         fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: 'Valuta il rischio' } });
         fireEvent.click(screen.getByRole('button', { name: /Save & regenerate/i }));
         expect(onSubmit).toHaveBeenCalledWith(
-            { name: 'Risk frode', format: 'text', prompt: 'Valuta il rischio' },
+            { name: 'Risk frode', format: 'text', prompt: 'Valuta il rischio', model_tier: 'reasoning' },
             'new',
             undefined,
         );
@@ -103,17 +110,30 @@ describe('ColumnEditor interactions', () => {
         fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: 'nuovo prompt' } });
         fireEvent.click(screen.getByRole('button', { name: /Save & regenerate/i }));
         expect(onSubmit).toHaveBeenCalledWith(
-            { name: 'Seriale?', format: 'yes_no', prompt: 'nuovo prompt' },
+            { name: 'Seriale?', format: 'yes_no', prompt: 'nuovo prompt', model_tier: 'reasoning' },
             'edit',
             4,
         );
     });
 
     it('prefills from the edited column', () => {
-        const column: AiColumn = { index: 2, name: 'Motivo', prompt: 'classifica', format: 'enum', enum_values: ['A', 'B'] };
+        const column: AiColumn = { index: 2, name: 'Motivo', prompt: 'classifica', format: 'enum', enum_values: ['A', 'B'], model_tier: 'fast' };
         renderEditor({ mode: 'edit', column });
         expect((screen.getByLabelText('Label') as HTMLInputElement).value).toBe('Motivo');
         expect((screen.getByLabelText(/Enum values/i) as HTMLInputElement).value).toBe('A, B');
+        expect(screen.getByLabelText('Model tier')).toHaveValue('fast');
+    });
+
+    it('emits a changed model tier when saving', () => {
+        const { onSubmit } = renderEditor();
+        fireEvent.change(screen.getByLabelText('Label'), { target: { value: 'Summary' } });
+        fireEvent.change(screen.getByLabelText('Model tier'), { target: { value: 'fast' } });
+        fireEvent.click(screen.getByRole('button', { name: /Save & regenerate/i }));
+        expect(onSubmit).toHaveBeenCalledWith(
+            expect.objectContaining({ model_tier: 'fast' }),
+            'new',
+            undefined,
+        );
     });
 
     it('Delete (edit mode) uses inline two-step confirmation before calling onDelete', () => {

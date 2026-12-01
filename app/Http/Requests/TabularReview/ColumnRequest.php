@@ -33,6 +33,7 @@ class ColumnRequest extends FormRequest
             'name' => ['required', 'string', 'max:120'],
             'format' => ['required', 'string', Rule::in(FormatType::values())],
             'prompt' => ['nullable', 'string', 'max:2000'],
+            'model_tier' => ['nullable', 'string', Rule::in(['fast', 'reasoning'])],
             'enum_values' => [
                 'nullable',
                 'array',

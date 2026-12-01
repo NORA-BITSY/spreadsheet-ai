@@ -161,61 +161,73 @@ class TabularReviewExtractor
             return $persisted;
         }
 
-        // One batched LLM call for the remaining columns.
-        $system = $this->buildSystemPrompt($llmColumns);
-        $user = $this->buildUserPrompt($presetKey, $row);
-
-        try {
-            $raw = $this->ai->complete($system, $user);
-            $parsed = $this->parseLlmResponse($raw);
-        } catch (AiException $e) {
-            // Real message already logged in TabularAiClient — never surface it.
-            foreach ($llmColumns as $idx => $col) {
-                $cell = $this->persistRefusal($review, $rowId, $idx, 'Extraction failed: provider error. See application log for details.');
-                $persisted[] = $cell;
-                $onCell?->__invoke($cell);
-            }
-
-            return $persisted;
+        // Group LLM columns by model_tier for tiered model routing.
+        $columnsByTier = [];
+        foreach ($llmColumns as $idx => $col) {
+            $tier = $col['model_tier'] ?? 'reasoning';
+            $columnsByTier[$tier][$idx] = $col;
         }
 
-        foreach ($llmColumns as $idx => $col) {
-            $line = $parsed[$idx] ?? null;
+        foreach ($columnsByTier as $tier => $tierColumns) {
+            // One batched LLM call per tier.
+            $system = $this->buildSystemPrompt($tierColumns);
+            $user = $this->buildUserPrompt($presetKey, $row);
 
-            if ($line === null) {
-                $cell = $this->persistRefusal($review, $rowId, $idx, 'Model did not return a result for this column.');
-                $persisted[] = $cell;
-                $onCell?->__invoke($cell);
+            $model = $tier === 'fast' ? config('tabular.model_fast') : config('tabular.model');
+            $provider = $tier === 'fast' ? config('tabular.provider_fast') : config('tabular.provider');
+
+            try {
+                $raw = $this->ai->complete($system, $user, $model, $provider);
+                $parsed = $this->parseLlmResponse($raw);
+            } catch (AiException $e) {
+                // Real message already logged in TabularAiClient — never surface it.
+                foreach ($tierColumns as $idx => $col) {
+                    $cell = $this->persistRefusal($review, $rowId, $idx, 'Extraction failed: provider error. See application log for details.');
+                    $persisted[] = $cell;
+                    $onCell?->__invoke($cell);
+                }
 
                 continue;
             }
 
-            $summary = $this->normaliseSummary($line['summary'] ?? null, $col['format']);
+            foreach ($tierColumns as $idx => $col) {
+                $line = $parsed[$idx] ?? null;
 
-            if ($summary === null) {
-                // R14: no-evidence → red refusal, summary null.
-                $cell = $this->persistRefusal($review, $rowId, $idx, 'No evidence found for column "'.$col['name'].'".');
+                if ($line === null) {
+                    $cell = $this->persistRefusal($review, $rowId, $idx, 'Model did not return a result for this column.');
+                    $persisted[] = $cell;
+                    $onCell?->__invoke($cell);
+
+                    continue;
+                }
+
+                $summary = $this->normaliseSummary($line['summary'] ?? null, $col['format']);
+
+                if ($summary === null) {
+                    // R14: no-evidence → red refusal, summary null.
+                    $cell = $this->persistRefusal($review, $rowId, $idx, 'No evidence found for column "'.$col['name'].'".');
+                    $persisted[] = $cell;
+                    $onCell?->__invoke($cell);
+
+                    continue;
+                }
+
+                $rawFlag = $line['flag'] ?? CellFlag::GREEN->value;
+                $flag = is_scalar($rawFlag) ? (CellFlag::tryFrom((string) $rawFlag) ?? CellFlag::GREEN) : CellFlag::GREEN;
+                $citations = $this->normaliseCitations($line['citations'] ?? []);
+                $reasoning = isset($line['reasoning']) && $line['reasoning'] !== null
+                    ? ($this->jsonPath->stringifyValue($line['reasoning']) ?? '')
+                    : '';
+
+                $cell = $this->persistCell($review, $rowId, $idx, CellStatus::READY, [
+                    'summary' => $summary,
+                    'flag' => $flag->value,
+                    'reasoning' => $reasoning,
+                    'citations' => $citations,
+                ], $flag);
                 $persisted[] = $cell;
                 $onCell?->__invoke($cell);
-
-                continue;
             }
-
-            $rawFlag = $line['flag'] ?? CellFlag::GREEN->value;
-            $flag = is_scalar($rawFlag) ? (CellFlag::tryFrom((string) $rawFlag) ?? CellFlag::GREEN) : CellFlag::GREEN;
-            $citations = $this->normaliseCitations($line['citations'] ?? []);
-            $reasoning = isset($line['reasoning']) && $line['reasoning'] !== null
-                ? ($this->jsonPath->stringifyValue($line['reasoning']) ?? '')
-                : '';
-
-            $cell = $this->persistCell($review, $rowId, $idx, CellStatus::READY, [
-                'summary' => $summary,
-                'flag' => $flag->value,
-                'reasoning' => $reasoning,
-                'citations' => $citations,
-            ], $flag);
-            $persisted[] = $cell;
-            $onCell?->__invoke($cell);
         }
 
         return $persisted;
@@ -306,7 +318,7 @@ class TabularReviewExtractor
      * index. Defence-in-depth — the FormRequest validates upstream.
      *
      * @param  array<int, mixed>  $raw
-     * @return array<int, array{name: string, prompt: string, format: FormatType, enum_values: list<string>, json_path: ?string}>
+     * @return array<int, array{name: string, prompt: string, format: FormatType, enum_values: list<string>, json_path: ?string, model_tier: 'fast'|'reasoning'}>
      */
     private function normaliseColumns(array $raw): array
     {
@@ -335,6 +347,10 @@ class TabularReviewExtractor
                 ? trim($col['json_path'])
                 : null;
 
+            $modelTier = isset($col['model_tier']) && is_string($col['model_tier']) && in_array($col['model_tier'], ['fast', 'reasoning'], true)
+                ? $col['model_tier']
+                : 'reasoning';
+
             if ($name === '') {
                 continue;
             }
@@ -345,6 +361,7 @@ class TabularReviewExtractor
                 'format' => $format,
                 'enum_values' => $enumValues,
                 'json_path' => $jsonPath,
+                'model_tier' => $modelTier,
             ];
         }
 
@@ -352,7 +369,7 @@ class TabularReviewExtractor
     }
 
     /**
-     * @param  array<int, array{name: string, prompt: string, format: FormatType, enum_values: list<string>, json_path: ?string}>  $columns
+     * @param  array<int, array{name: string, prompt: string, format: FormatType, enum_values: list<string>, json_path: ?string, model_tier: 'fast'|'reasoning'}>  $columns
      */
     private function buildSystemPrompt(array $columns): string
     {

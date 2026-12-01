@@ -63,12 +63,14 @@ export function buildColumnPayload(args: {
     format: string;
     prompt: string;
     enumValues: string;
+    modelTier: 'fast' | 'reasoning';
 }): ColumnInput {
-    const { name, format, prompt, enumValues } = args;
+    const { name, format, prompt, enumValues, modelTier } = args;
     const payload: ColumnInput = {
         name: name.trim(),
         format,
         prompt: prompt.trim(),
+        model_tier: modelTier,
     };
     if (format === 'enum') {
         payload.enum_values = enumValues
@@ -96,6 +98,7 @@ export function ColumnEditor({
     const [format, setFormat] = useState('text');
     const [prompt, setPrompt] = useState('');
     const [enumValues, setEnumValues] = useState('');
+    const [modelTier, setModelTier] = useState<'fast' | 'reasoning'>('reasoning');
     const [autogenerating, setAutogen] = useState(false);
     const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -124,11 +127,13 @@ export function ColumnEditor({
             setFormat(fmt);
             setPrompt(fmt === 'json_path' ? (column.json_path ?? column.prompt ?? '') : (column.prompt ?? ''));
             setEnumValues((column.enum_values ?? []).join(', '));
+            setModelTier(column.model_tier ?? 'reasoning');
         } else {
             setName('');
             setFormat('text');
             setPrompt('');
             setEnumValues('');
+            setModelTier('reasoning');
         }
         setAutogen(false);
     }, [open, mode, column]);
@@ -200,7 +205,7 @@ export function ColumnEditor({
 
     const handleSave = () => {
         if (validationError !== null) return;
-        const payload = buildColumnPayload({ name, format, prompt, enumValues });
+        const payload = buildColumnPayload({ name, format, prompt, enumValues, modelTier });
         onSubmit(payload, mode, mode === 'edit' ? column?.index : undefined);
     };
 
@@ -299,6 +304,23 @@ export function ColumnEditor({
                             {isJsonPath
                                 ? '⚡ json_path bypassa l’LLM — risolve direttamente sul JSON di contesto. Latency O(1), zero token.'
                                 : 'Il prompt è eseguito su ogni riga con il contesto chunk + frontmatter. Il format suffix è iniettato automaticamente.'}
+                        </div>
+                    </div>
+
+                    {/* Model routing */}
+                    <div className="form-row">
+                        <label htmlFor="ce-model-tier">Model tier</label>
+                        <select
+                            id="ce-model-tier"
+                            className="input"
+                            value={modelTier}
+                            onChange={(e) => setModelTier(e.target.value as 'fast' | 'reasoning')}
+                        >
+                            <option value="reasoning">Reasoning — higher quality</option>
+                            <option value="fast">Fast — lower latency</option>
+                        </select>
+                        <div className="tertiary" style={{ fontSize: 11, marginTop: 4 }}>
+                            Uses the provider and model configured for this tier. Mock mode ignores model routing.
                         </div>
                     </div>
 

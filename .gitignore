@@ -40,3 +40,4 @@ Thumbs.db
 # Scratch / local tooling
 .playwright-mcp/
 .omo/
+omp-session-*.html

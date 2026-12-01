@@ -81,6 +81,28 @@ class ApiTest extends TestCase
         $this->assertCount($before + 1, $res->json('columns'));
     }
 
+    public function test_model_tier_is_persisted_and_validated(): void
+    {
+        $id = $this->getJson('/api/reviews/returns')->json('review.id');
+        $newIndex = count($this->getJson('/api/reviews/returns')->json('columns'));
+
+        $response = $this->postJson("/api/reviews/{$id}/columns", [
+            'name' => 'Fast summary',
+            'format' => 'text',
+            'prompt' => 'Summarize',
+            'model_tier' => 'fast',
+        ]);
+
+        $response->assertCreated()->assertJsonPath("columns.{$newIndex}.model_tier", 'fast');
+        $this->assertSame('fast', TabularReview::query()->findOrFail($id)->columns_config[$newIndex]['model_tier']);
+
+        $this->patchJson("/api/reviews/{$id}/columns/{$newIndex}", [
+            'name' => 'Invalid tier',
+            'format' => 'text',
+            'model_tier' => 'turbo',
+        ])->assertStatus(422)->assertJsonValidationErrorFor('model_tier');
+    }
+
     public function test_add_column_rejects_bad_format(): void
     {
         $id = $this->getJson('/api/reviews/returns')->json('review.id');
