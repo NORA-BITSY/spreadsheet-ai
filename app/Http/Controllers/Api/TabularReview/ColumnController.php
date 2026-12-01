@@ -136,6 +136,9 @@ class ColumnController extends Controller
             'format' => (string) $request->input('format'),
         ];
 
+        $modelTier = $request->input('model_tier');
+        $col['model_tier'] = $modelTier === 'fast' ? 'fast' : 'reasoning';
+
         $enumValues = $request->input('enum_values');
         if (is_array($enumValues) && $enumValues !== []) {
             $col['enum_values'] = array_values($enumValues);

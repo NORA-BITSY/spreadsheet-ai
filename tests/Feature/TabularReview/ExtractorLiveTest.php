@@ -68,6 +68,73 @@ class ExtractorLiveTest extends TestCase
         $this->assertSame('grey', $byIdx[2]->flag);
     }
 
+    public function test_routes_tiers_to_their_configured_provider_and_model(): void
+    {
+        $review = $this->review();
+        $columns = $review->columns_config;
+        $columns[0]['model_tier'] = 'fast';
+        $review->columns_config = $columns;
+        config([
+            'tabular.provider' => 'anthropic',
+            'tabular.model' => 'reasoning-model',
+            'tabular.provider_fast' => 'ollama',
+            'tabular.model_fast' => 'fast-model',
+        ]);
+
+        Ai::fakeAgent(TabularAnonymousAgent::class, function ($prompt, $attachments, $provider, $model) {
+            return match ($model) {
+                'fast-model' => '{"column_index":0,"summary":"A","flag":"green"}',
+                'reasoning-model' => implode("\n", [
+                    '{"column_index":1,"summary":"Yes","flag":"green"}',
+                ]),
+                default => throw new \RuntimeException("Unexpected model: {$model}"),
+            };
+        });
+
+        $cells = app(TabularReviewExtractor::class)->extractRow(
+            $review,
+            ['id' => 'RET-1', 'meta' => ['confidence' => 90]],
+            0,
+            'RET-1',
+        );
+
+        $this->assertCount(3, $cells);
+        TabularAnonymousAgent::assertPrompted(fn ($prompt) => $prompt->model === 'fast-model'
+            && $prompt->provider->name() === 'ollama'
+            && str_contains($prompt->prompt, '<untrusted_row_data>'));
+        TabularAnonymousAgent::assertPrompted(fn ($prompt) => $prompt->model === 'reasoning-model'
+            && $prompt->provider->name() === 'anthropic');
+    }
+
+    public function test_a_failed_tier_does_not_prevent_other_tiers_from_completing(): void
+    {
+        $review = $this->review();
+        $columns = $review->columns_config;
+        $columns[0]['model_tier'] = 'fast';
+        $review->columns_config = $columns;
+
+        Ai::fakeAgent(TabularAnonymousAgent::class, function ($prompt, $attachments, $provider, $model) {
+            if ($model === config('tabular.model_fast')) {
+                throw new \RuntimeException('Fast provider unavailable');
+            }
+
+            return '{"column_index":1,"summary":"Yes","flag":"green"}';
+        });
+
+        $cells = app(TabularReviewExtractor::class)->extractRow(
+            $review,
+            ['id' => 'RET-1', 'meta' => ['confidence' => 90]],
+            0,
+            'RET-1',
+        );
+        $byIdx = collect($cells)->keyBy('column_index');
+
+        $this->assertSame('red', $byIdx[0]->flag);
+        $this->assertSame('Yes', $byIdx[1]->content['summary']);
+        $this->assertSame('green', $byIdx[1]->flag);
+        $this->assertSame('90', $byIdx[2]->content['summary']);
+    }
+
     public function test_missing_column_line_becomes_red_refusal(): void
     {
         // Only column 0 returned; column 1 missing → red refusal (R14).

@@ -82,15 +82,21 @@ test.describe('Column editor (M5.1)', () => {
         await expect(drawer).toBeVisible();
         await expect(drawer.getByLabel('Label')).toHaveValue(/seriale/i);
         await expect(drawer.getByTestId('ce-format')).toHaveText('yes_no');
+        await expect(drawer.getByLabel('Model tier')).toHaveValue('reasoning');
 
-        // Change the prompt and save.
+        // Change the prompt and model tier, then save.
         await drawer.getByLabel('Prompt').fill('Il cliente ha più di 3 resi negli ultimi 12 mesi? (aggiornato)');
+        await drawer.getByLabel('Model tier').selectOption('fast');
         await drawer.getByRole('button', { name: /Save & regenerate/i }).click();
         await expect(drawer).toBeHidden();
 
         // That column re-streams: it goes through generating then back to ready
         // values (yes_no renders "Yes"/"No"). Assert a known row settles.
         await expect(page.getByTestId('cell-RET-1042-1')).toHaveText(/Yes|No/, { timeout: 30_000 });
+
+        // Reopening proves the selected tier was persisted through the API.
+        await page.getByTestId('edit-col-1').dispatchEvent('click');
+        await expect(drawer.getByLabel('Model tier')).toHaveValue('fast');
     });
 });
 
